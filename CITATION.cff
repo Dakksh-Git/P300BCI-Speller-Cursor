@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+title: "P300BCI-Speller-Cursor: Brain-Computer Interface using xDAWN and LDA"
+authors:
+  - family-names: "Gupta"
+    given-names: "Dakksh"
+description: "End-to-end Python project for P300-based Brain-Computer Interface (BCI) using the BNCI 008-2014 dataset. Processes EEG signals, trains classifiers for P300 detection, and provides real-time cursor control."
+license: Apache-2.0
+date-released: 2025-12-12
+version: 1.0.0
+repository-code: "https://github.com/Dakksh-Git/P300BCI-Speller-Cursor"
+keywords:
+  - "brain-computer-interface"
+  - "EEG"
+  - "P300"
+  - "signal-processing"
+  - "machine-learning"
+  - "classification"
+  - "neuroscience"
+contact:
+  - family-names: "Gupta"
+    given-names: "Dakksh"
+    email: "dakkshgupta@gmail.com"
+references:
+  - authors:
+      - family-names: "Tangermann"
+        given-names: "Michael"
+      - family-names: "Müller"
+        given-names: "Klaus-Robert"
+    title: "BBCI Toolbox: Neural Engineering Laboratory"
+    type: software
+    year: 2012
+    notes: "EEG processing and classification framework"
+  - authors:
+      - family-names: "Krusienski"
+        given-names: "Dean J."
+    title: "BCI Competition III: Dataset IIa and IIb"
+    type: dataset
+    year: 2004
+    notes: "P300 speller paradigm dataset"

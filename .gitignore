@@ -1,0 +1,70 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+*.ipynb
+
+# Models and data
+models/
+*.pkl
+*.joblib
+*.h5
+*.hdf5
+
+# Results and outputs
+results/
+outputs/
+logs/
+*.log
+
+# Dataset (user must download separately)
+BNCI_dataset/*.mat
+BNCI_dataset/*.gdf
+BNCI_dataset/*.edf
+
+# BCI Competition III dataset (not needed in repo)
+BCI_Comp_III/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# OS
+Thumbs.db

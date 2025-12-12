@@ -1,0 +1,521 @@
+================================================================================
+P300BCI-SPELLER-CURSOR SYSTEM
+DETAILED SYSTEM ARCHITECTURE FLOWCHART
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           SYSTEM OVERVIEW                                    │
+│                                                                              │
+│  ┌──────────────┐      ┌──────────────┐      ┌──────────────┐             │
+│  │   EEG Data   │ ───> │ Preprocessing│ ───> │ Classification│             │
+│  │  (Offline)   │      │   Pipeline   │      │   & Decision  │             │
+│  └──────────────┘      └──────────────┘      └──────────────┘             │
+│                                                       │                      │
+│                                                       ▼                      │
+│                                              ┌──────────────┐               │
+│                                              │ 2D Cursor    │               │
+│                                              │ Visualization│               │
+│                                              └──────────────┘               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+================================================================================
+PART 1: DATA ACQUISITION & PREPROCESSING
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ INPUT: RAW EEG DATA                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    │ Dataset: BCI Competition III - Wadsworth 2004
+    │ • Subject A & B test sets
+    │ • 64 channels @ 240 Hz
+    │ • 6×6 matrix speller paradigm
+    │ • 100 test trials per subject
+    │ • 180 events per trial (12 flashes × 15 repetitions)
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 1: SIGNAL FILTERING                                                    │
+│ Module: src/preprocess.py → apply_bandpass()                                │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Bandpass Filter: 0.1 - 10 Hz (Butterworth, 4th order)
+    │   • Removes low-freq drift and high-freq noise
+    │   • Preserves P300 frequency band (~0.5-8 Hz)
+    │
+    ├─> Downsampling: 240 Hz → 128 Hz
+    │   • Reduces computational load
+    │   • Maintains sufficient temporal resolution
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 2: EPOCH EXTRACTION                                                    │
+│ Module: src/preprocess.py → extract_epochs()                                │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Time Window: -0.2s to 0.8s around each stimulus
+    │   • Pre-stimulus baseline: -0.2s to 0s
+    │   • Post-stimulus response: 0s to 0.8s
+    │   • Total: 240 samples per epoch @ 240 Hz
+    │
+    ├─> Baseline Correction
+    │   • Subtract mean of pre-stimulus interval (-0.2s to 0s)
+    │   • Removes DC offset and slow drifts
+    │
+    ├─> Output: Epochs array
+    │   • Shape: (n_trials, n_events, n_channels, n_samples)
+    │   • Example: (100, 180, 64, 240)
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 3: SNR ANALYSIS & CHANNEL SELECTION                                    │
+│ Module: src/features.py → compute_snr(), select_top_k_channels()            │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> SNR Computation (per channel)
+    │   • Target ERP: Average of rare stimulus epochs
+    │   • Non-target ERP: Average of frequent stimulus epochs
+    │   • SNR = |Target - Non-Target| / std(Non-Target)
+    │
+    ├─> Top-12 Channel Selection
+    │   • Rank channels by SNR
+    │   • Select top-12 most informative
+    │   • Subject A: Ch11, Ch3, Ch18, Ch6, Ch5, Ch4, Ch19, Ch10, Ch34, Ch33, Ch13, Ch35
+    │   • Subject B: Ch11, Ch40, Ch18, Ch7, Ch12, Ch6, Ch4, Ch10, Ch19, Ch5, Ch51, Ch44
+    │
+    ▼
+
+
+================================================================================
+PART 2: FEATURE EXTRACTION & SPATIAL FILTERING
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 4: xDAWN SPATIAL FILTERING                                             │
+│ Module: src/features.py → train_xdawn(), apply_xdawn()                      │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> xDAWN Algorithm (ERP Enhancement)
+    │   • Maximizes signal-to-signal-plus-noise ratio (SSNR)
+    │   • Learns spatial filters to enhance P300 response
+    │   • Number of components: 6
+    │
+    ├─> Training Phase (Offline)
+    │   1. Fit xDAWN on training data (Subject A/B train sets)
+    │   2. Extract 6 spatial components per channel group
+    │   3. Transform epochs: X_filtered = xDAWN.transform(X_raw)
+    │
+    ├─> Feature Vector Construction
+    │   • Concatenate xDAWN-filtered samples across time
+    │   • Shape: (n_epochs, n_components × n_samples)
+    │   • Example: (180, 6 × 240) = (180, 1440) features per trial
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 5: CLASSIFICATION (FLASH-LEVEL)                                        │
+│ Module: src/classifier.py → train_lda(), predict_proba()                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Model: Linear Discriminant Analysis (LDA)
+    │   • Binary classifier: Target vs Non-Target
+    │   • Assumes Gaussian class distributions
+    │   • Fast inference (~0.05s per epoch)
+    │
+    ├─> Training (Offline)
+    │   • Features: xDAWN-filtered epochs
+    │   • Labels: Target (rare) = 1, Non-Target (frequent) = 0
+    │   • 5-fold cross-validation
+    │
+    ├─> Performance (Top-12 + xDAWN + LDA)
+    │   • Subject A: AUC = 0.635 ± 0.021, Accuracy = 83.1%
+    │   • Subject B: AUC = 0.640 ± 0.008, Accuracy = 83.2%
+    │
+    ├─> Output: Probability Scores
+    │   • P(Target | epoch) for each of 180 events per trial
+    │   • Shape: (n_events,) = (180,)
+    │   • Range: [0, 1]
+    │
+    ▼
+
+
+================================================================================
+PART 3: DECISION LOGIC & AGGREGATION
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 6: PROBABILITY AGGREGATION (ROW/COLUMN)                                │
+│ Module: src/utils.py → aggregate_probabilities_improved()                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Input: Flash-level probabilities (180 events)
+    │   • 6 rows × 15 repetitions = 90 row flashes
+    │   • 6 columns × 15 repetitions = 90 column flashes
+    │
+    ├─> Aggregation Method: Top-K Mean (k=10)
+    │   1. Group probabilities by stimulus ID (row 0-5, col 6-11)
+    │   2. For each stimulus, select top-10 highest probabilities
+    │   3. Compute mean of top-10 values
+    │   4. Result: 12 aggregated scores (6 rows + 6 cols)
+    │
+    ├─> Z-Score Normalization (Optional)
+    │   • Normalize across all 12 stimuli
+    │   • score_norm = (score - mean) / std
+    │   • Balances row/column response magnitudes
+    │
+    ├─> Output: Aggregated Scores
+    │   • Shape: (12,) → [row0, row1, ..., row5, col6, col7, ..., col11]
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 7: CONFIDENCE COMPUTATION                                              │
+│ Module: src/utils.py → select_direction_with_confidence()                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Predicted Row/Column
+    │   • pred_row = argmax(scores[0:6])
+    │   • pred_col = argmax(scores[6:12])
+    │
+    ├─> Confidence Metric: Max-Difference
+    │   • row_conf = max(row_scores) - second_max(row_scores)
+    │   • col_conf = max(col_scores) - second_max(col_scores)
+    │   • Measures separation between top prediction and runner-up
+    │
+    ├─> Minimum Confidence
+    │   • min_conf = min(row_conf, col_conf)
+    │   • Used for decision threshold comparison
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 8: MULTI-CYCLE CONFIRMATION LOGIC                                      │
+│ Module: src/utils.py → apply_confirmation_logic()                           │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Parameters
+    │   • Confidence Threshold: 0.020
+    │   • Required Confirmations: 2 consecutive matches
+    │   • Max Cycles: 3 (before forced decision)
+    │
+    ├─> Decision Loop (per cycle)
+    │   │
+    │   ├─> Cycle 1: First prediction
+    │   │   • Get pred_row, pred_col, min_conf
+    │   │   • If min_conf >= threshold → store prediction, continue
+    │   │   • Else → retry (insufficient confidence)
+    │   │
+    │   ├─> Cycle 2: Confirmation check
+    │   │   • Get new pred_row, pred_col, min_conf
+    │   │   • If matches Cycle 1 AND min_conf >= threshold → CONFIRMED
+    │   │   • Else → retry (mismatch or low confidence)
+    │   │
+    │   ├─> Cycle 3: Forced decision
+    │   │   • Take prediction with highest min_conf from all cycles
+    │   │   • Mark as "forced" (did not meet confirmation criteria)
+    │   │
+    ├─> Output: Final Decision
+    │   • pred_row, pred_col (0-5 each)
+    │   • success (True if confirmed, False if forced)
+    │   • cycles_used (1, 2, or 3)
+    │   • confidence score
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ STEP 9: CHARACTER/DIRECTION MAPPING                                         │
+│ Module: src/mapping.py → map_to_character(), map_to_direction()             │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Character Grid (6×6 Matrix)
+    │   │   Col 0   Col 1   Col 2   Col 3   Col 4   Col 5
+    │   │  ┌───────┬───────┬───────┬───────┬───────┬───────┐
+    │   │ Row 0 │   A   │   B   │   C   │   D   │   E   │   F   │
+    │   │       ├───────┼───────┼───────┼───────┼───────┼───────┤
+    │   │ Row 1 │   G   │   H   │   I   │   J   │   K   │   L   │
+    │   │       ├───────┼───────┼───────┼───────┼───────┼───────┤
+    │   │ Row 2 │   M   │   N   │   O   │   P   │   Q   │   R   │
+    │   │       ├───────┼───────┼───────┼───────┼───────┼───────┤
+    │   │ Row 3 │   S   │   T   │   U   │   V   │   W   │   X   │
+    │   │       ├───────┼───────┼───────┼───────┼───────┼───────┤
+    │   │ Row 4 │   Y   │   Z   │   1   │   2   │   3   │   4   │
+    │   │       ├───────┼───────┼───────┼───────┼───────┼───────┤
+    │   │ Row 5 │   5   │   6   │   7   │   8   │   9   │   _   │
+    │   │       └───────┴───────┴───────┴───────┴───────┴───────┘
+    │
+    ├─> Direction Mapping Logic
+    │   • Row 0-2 → UP
+    │   • Row 3-5 → DOWN
+    │   • Col 0-2 → LEFT
+    │   • Col 3-5 → RIGHT
+    │
+    ├─> Cursor Movement
+    │   • Step size: 60 pixels per direction command
+    │   • Boundary checking: prevent out-of-bounds movement
+    │
+    ▼
+
+
+================================================================================
+PART 4: REAL-TIME SYSTEM ARCHITECTURE
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ COMPONENT A: REAL-TIME SERVER                                               │
+│ Module: src/realtime_server.py                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Server Initialization
+    │   • Load trained model (LDA + xDAWN)
+    │   • Model path: models/wads2004_subject{A,B}_top12_lda_xdawn6.pkl
+    │   • Bind TCP socket: localhost:5555
+    │   • Set calibrated parameters (threshold, aggregation, etc.)
+    │
+    ├─> Request Processing Loop
+    │   │
+    │   ├─> Receive: Epoch data via TCP (JSON format)
+    │   │   • Format: {"epochs": [...], "labels": [...]}
+    │   │   • Shape: (n_events, n_channels, n_samples)
+    │   │
+    │   ├─> Preprocess: Apply bandpass, baseline correction
+    │   │
+    │   ├─> Feature Extraction: xDAWN transform
+    │   │
+    │   ├─> Classification: LDA predict_proba
+    │   │
+    │   ├─> Aggregation: Top-k mean + normalization
+    │   │
+    │   ├─> Decision: Confidence-based multi-cycle logic
+    │   │
+    │   ├─> Response: Send decision via TCP (JSON format)
+    │   │   • Format: {"row": int, "col": int, "confidence": float, "success": bool}
+    │   │
+    │   └─> Log: Record trial metrics, timing, memory usage
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ COMPONENT B: PYGAME VISUALIZATION CLIENT                                    │
+│ Module: scripts/pygame_demo.py                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Window Layout (1400×800 pixels)
+    │   │
+    │   ├─> Left Panel: 6×6 Character Grid (850×600)
+    │   │   • Grid cells: 90×90 pixels each
+    │   │   • Flash animation: Row/column intensification
+    │   │   • Highlight: Current cursor position (green)
+    │   │   • Flash colors: Light blue with intensity scaling
+    │   │
+    │   ├─> Right Panel: Cursor Control Area (450×450)
+    │   │   • White background with crosshair reference lines
+    │   │   • Red circular cursor (30px diameter)
+    │   │   • Movement: Up/down/left/right based on predictions
+    │   │   • Smooth animation: 5-frame transitions
+    │   │
+    │   ├─> Top Panel: Info Display
+    │   │   • Trial number, success rate
+    │   │   • Current cycle, confidence score (color-coded)
+    │   │
+    │   ├─> Bottom Panel: Selected Characters
+    │   │   • Display string of selected characters
+    │   │   • Updates after each trial confirmation
+    │   │
+    ├─> Trial Processing Flow
+    │   │
+    │   ├─> 1. Generate Epochs (from test data)
+    │   │
+    │   ├─> 2. Animate Flash Sequence
+    │   │   • Row flash → Column flash (alternating)
+    │   │   • Intensity ramp: [0.3, 0.6, 0.9, 0.6, 0.3]
+    │   │   • Speed modes: slow (0.1s), normal (0.05s), fast (0.02s)
+    │   │
+    │   ├─> 3. Preprocess & Classify
+    │   │   • Apply pipeline: filter → xDAWN → LDA → aggregate
+    │   │
+    │   ├─> 4. Multi-Cycle Decision
+    │   │   • Repeat until confirmed or max cycles reached
+    │   │
+    │   ├─> 5. Update Visualization
+    │   │   • Flash confirmation animation (green border)
+    │   │   • Move cursor based on direction mapping
+    │   │   • Update selected character string
+    │   │
+    │   └─> 6. Record Metrics
+    │       • Success/failure, cycles used, confidence
+    │
+    ▼
+
+
+================================================================================
+PART 5: PERFORMANCE EVALUATION & METRICS
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ EVALUATION PIPELINE                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+    │
+    ├─> Offline Cross-Validation (Training Phase)
+    │   • Dataset: BCI Competition III train sets
+    │   • Folds: 5-fold stratified CV
+    │   • Metrics: AUC, Accuracy, Confusion Matrix
+    │
+    ├─> Stress Testing (100 trials)
+    │   • Module: scripts/stress_test.py
+    │   • Subjects: A & B
+    │   • Metrics:
+    │     - Success rate: 93% (both subjects)
+    │     - Forced decisions: 7%
+    │     - Avg processing time: 1.34-1.35s/trial
+    │     - Memory growth: +0.55-2.34 MB over 100 trials
+    │     - Stability: No performance degradation
+    │
+    ├─> Closed-Loop Demos
+    │   • Module: scripts/demo_cursor_control.py, pygame_demo.py
+    │   • Subject A: 100% success (10 trials)
+    │   • Subject B: 90% success (30 trials)
+    │   • Speed variations: 80-100% success across slow/normal/fast
+    │
+    ├─> Key Performance Indicators (KPIs)
+    │   │
+    │   ├─> Flash-Level Classification
+    │   │   • AUC: 0.635-0.640
+    │   │   • Accuracy: ~83%
+    │   │
+    │   ├─> Sequence-Level Decision
+    │   │   • Baseline confidence: 0.018
+    │   │   • Improved confidence: 0.220-0.345 (19× improvement)
+    │   │   • Success rate: 93%
+    │   │
+    │   ├─> Real-Time Performance
+    │   │   • Avg cycles/trial: 2.07
+    │   │   • Processing latency: 1.34s/trial
+    │   │   • Inference time: ~0.27s/cycle
+    │   │
+    │   └─> System Stability
+    │       • Memory leak: None (minimal growth)
+    │       • Performance drift: None (stable across 100 trials)
+    │       • Error rate: 0%
+    │
+    ▼
+
+
+================================================================================
+PART 6: DATA FLOW SUMMARY
+================================================================================
+
+RAW EEG DATA (64ch @ 240Hz)
+    │
+    ├─> [Bandpass Filter 0.1-10Hz]
+    │
+    ├─> [Downsample to 128Hz]
+    │
+    ├─> [Epoch Extraction -0.2..0.8s]
+    │
+    ├─> [Baseline Correction]
+    │
+    ├─> [SNR Analysis → Top-12 Channels]
+    │
+    ├─> [xDAWN Spatial Filter (6 components)]
+    │
+    ├─> [LDA Classification → Probabilities]
+    │
+    ├─> [Top-K Mean Aggregation (k=10)]
+    │
+    ├─> [Z-Score Normalization]
+    │
+    ├─> [Row/Col Selection + Confidence]
+    │
+    ├─> [Multi-Cycle Confirmation (2 cycles, threshold=0.020)]
+    │
+    ├─> [Character/Direction Mapping]
+    │
+    └─> [Pygame Visualization: Grid + Cursor]
+
+
+================================================================================
+KEY PARAMETERS (CALIBRATED FOR PRODUCTION)
+================================================================================
+
+Preprocessing:
+    • Bandpass: 0.1 - 10 Hz (Butterworth, order=4)
+    • Downsampling: 240 Hz → 128 Hz
+    • Epoch window: -0.2s to 0.8s (240 samples @ 240Hz)
+
+Feature Extraction:
+    • xDAWN components: 6
+    • Channel selection: Top-12 by SNR
+
+Classification:
+    • Model: Linear Discriminant Analysis (LDA)
+    • Training: 5-fold CV
+
+Decision Logic:
+    • Aggregation: top_k_mean (k=10)
+    • Normalization: z-score (enabled)
+    • Confidence method: max_difference
+    • Threshold: 0.020
+    • Required confirmations: 2 consecutive matches
+    • Max cycles: 3 (forced decision fallback)
+
+Visualization:
+    • Grid size: 6×6 (36 characters)
+    • Cursor step: 60 pixels
+    • Flash speeds: slow (0.1s), normal (0.05s), fast (0.02s)
+
+
+================================================================================
+SYSTEM REQUIREMENTS
+================================================================================
+
+Software:
+    • Python 3.8+
+    • numpy, scipy, scikit-learn, joblib
+    • pygame 2.6.1
+    • matplotlib, pandas (for visualization)
+
+Hardware:
+    • CPU: Modern multi-core processor
+    • RAM: 4 GB minimum (8 GB recommended)
+    • Storage: ~500 MB for models and data
+    • Display: 1400×800 minimum resolution
+
+Optional (for real-time EEG):
+    • EEG hardware: OpenBCI, g.USBamp, Emotiv, etc.
+    • LSL streaming: pylsl library
+    • Hardware drivers: device-specific
+
+
+================================================================================
+FILE STRUCTURE
+================================================================================
+
+P300BCI-Speller-Cursor/
+├── src/
+│   ├── preprocess.py         # Signal filtering, epoching, baseline correction
+│   ├── features.py           # xDAWN, SNR, channel selection
+│   ├── classifier.py         # LDA training and prediction
+│   ├── utils.py              # Aggregation, confidence, confirmation logic
+│   ├── mapping.py            # Character/direction mapping
+│   ├── realtime_server.py    # TCP server for real-time inference
+│   └── pygame_client.py      # Pygame visualization client
+│
+├── scripts/
+│   ├── train_wads2004.py     # Train models on Wads2004 dataset
+│   ├── stress_test.py        # 100-trial stability testing
+│   ├── demo_cursor_control.py # Text-based demo
+│   ├── pygame_demo.py        # Graphical Pygame demo
+│   └── generate_report_figures.py # Plot generation for reports
+│
+├── models/
+│   ├── wads2004_subjectA_top12_lda_xdawn6.pkl  # Subject A model
+│   ├── wads2004_subjectB_top12_lda_xdawn6.pkl  # Subject B model
+│   └── *_cv_results.json     # Cross-validation metrics
+│
+├── logs/
+│   ├── stress_test_subject*.json   # Stress test results
+│   └── demo_subject*.json          # Demo session logs
+│
+└── BNCI_dataset/
+    └── A0*.mat               # BCI Competition III data files
+
+
+================================================================================
+END OF SYSTEM ARCHITECTURE FLOWCHART
+================================================================================
